@@ -45,11 +45,6 @@ docs = [
   "mkdocstrings[python]>=0.24",
   "pymdown-extensions>=10.0",
 ]
-# OpenAI Agents guardrails (lexsi_sdk.core.guardrails.guardrails_openai) use only the public
-# guardrail API, so no upper bound is needed.
-openai-agents = [
-  "openai-agents>=0.0.19",
-]
 
 [tool.setuptools_scm]
 version_scheme = "no-guess-dev"
