@@ -9,13 +9,6 @@ from opentelemetry.trace import Span, Status, StatusCode
 
 logger = logging.getLogger("lexsi_sdk.guardrails")
 
-#: openai-agents releases the Lexsi Runner works with. It reuses internal modules of the
-#: Agents SDK's run loop, which later releases moved or changed (0.3.3 changed RunResult,
-#: 0.8.0 removed agents.run.get_model_tracing_impl and RunImpl).
-OPENAI_AGENTS_RUNNER_SUPPORTED = ">=0.2.8,<0.3.3"
-_RUNNER_MIN, _RUNNER_BELOW = (0, 2, 8), (0, 3, 3)
-
-
 def installed_version(distribution: str) -> Optional[str]:
     try:
         from importlib.metadata import PackageNotFoundError, version
@@ -32,21 +25,6 @@ def version_tuple(text: str) -> tuple:
     numbers = [int(n) for n in re.findall(r"\d+", text.split("+")[0])[:3]]
     return tuple(numbers + [0] * (3 - len(numbers)))
 
-
-def require_openai_agents_for_runner() -> None:
-    """Raise a clear ImportError when the installed openai-agents is outside the range the
-    Lexsi Runner supports, instead of failing later on a missing internal name."""
-    found = installed_version("openai-agents")
-    advice = (
-        f"The Lexsi Runner supports openai-agents{OPENAI_AGENTS_RUNNER_SUPPORTED}: "
-        f"pip install 'openai-agents{OPENAI_AGENTS_RUNNER_SUPPORTED}'. With another version, "
-        "use agents.Runner with OpenAIAgentsGuardrail instead (blocking works; 'retry' rewrites "
-        "are applied only by the Lexsi Runner)."
-    )
-    if found is None:
-        raise ImportError(f"openai-agents is not installed. {advice}")
-    if not (_RUNNER_MIN <= version_tuple(found) < _RUNNER_BELOW):
-        raise ImportError(f"openai-agents {found} is installed. {advice}")
 
 #: What to do when the checks cannot run (the guardrail group cannot be fetched, has no
 #: flows, or the guardrail service fails): "allow" lets the content through, "block" stops it.
@@ -117,32 +95,6 @@ def latest_user_text(agent_input: Any) -> str:
     return " ".join(_text_of(item) for item in agent_input).strip()
 
 
-def replace_latest_user_text(agent_input: Any, text: str) -> Any:
-    """``agent_input`` with the checked text put back, keeping its type.
-
-    A string input becomes ``text``; for a list, only the latest user message's content is
-    replaced, so the conversation keeps its items. The input itself is not modified.
-    """
-    if not isinstance(agent_input, list):
-        return text
-    items = list(agent_input)
-    for index in range(len(items) - 1, -1, -1):
-        item = items[index]
-        if _role(item) != "user":
-            continue
-        if isinstance(item, dict):
-            items[index] = {**item, "content": text}
-        else:
-            try:
-                updated = item.model_copy(update={"content": text})  # pydantic v2 items
-            except AttributeError:
-                updated = {"role": "user", "content": text}
-            items[index] = updated
-        return items
-    logger.warning("Input has no user message to put the checked text back into; keeping the input.")
-    return agent_input
-
-
 def output_text(output: Any) -> str:
     """The text a guardrail checks for an agent's final output."""
     if isinstance(output, str):
@@ -156,42 +108,3 @@ def output_text(output: Any) -> str:
     if hasattr(output, "content"):
         return str(output.content)
     return str(output)
-
-
-def restore_output(original: Any, text: str) -> Any:
-    """The final output with the checked text put back, keeping the output's type when the
-    text can be parsed back into it (typed outputs are checked as JSON)."""
-    if isinstance(original, str):
-        return text
-    try:
-        if hasattr(original, "model_validate_json"):
-            return type(original).model_validate_json(text)
-        if isinstance(original, (dict, list)):
-            parsed = json.loads(text)
-            if isinstance(parsed, type(original)):
-                return parsed
-    except Exception:
-        pass
-    logger.warning(
-        "Checked output could not be converted back to %s; returning it as text.",
-        type(original).__name__,
-    )
-    return text
-
-
-def apply_sanitized_input(agent_input: Any, guardrail_results: Any) -> Any:
-    """Apply the rewritten text from input guardrail results (only set on a 'retry' rewrite)."""
-    for result in guardrail_results or []:
-        text = getattr(getattr(result, "output", None), "sanitized_content", None)
-        if isinstance(text, str) and text:
-            agent_input = replace_latest_user_text(agent_input, text)
-    return agent_input
-
-
-def apply_sanitized_output(output: Any, guardrail_results: Any) -> Any:
-    """Apply the rewritten text from output guardrail results (only set on a 'retry' rewrite)."""
-    for result in guardrail_results or []:
-        text = getattr(getattr(result, "output", None), "sanitized_content", None)
-        if isinstance(text, str) and text:
-            output = restore_output(output, text)
-    return output
