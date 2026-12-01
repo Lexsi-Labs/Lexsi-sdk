@@ -761,7 +761,6 @@ class TextProject(Project):
         model: str,
         messages: List[Dict[str, Any]],
         provider: str,
-        api_key: Optional[str] = None,
         session_id: Optional[UUID] = None,
         max_tokens: Optional[int] = None,
         max_completion_tokens: Optional[int] = None,
@@ -772,7 +771,6 @@ class TextProject(Project):
         :param model: Name of the model to use for generating the chat completion
         :param messages: List of chat messages, where each message contains a role and content
         :param provider: Model provider (e.g., "OpenAI", "Anthropic")
-        :param api_key: API key for the selected provider, if required
         :param session_id: Session ID associated with this chat completion, if provided
         :param max_tokens: Maximum number of tokens to generate
         :param max_completion_tokens: Maximum number of tokens to generate for the completion
@@ -785,7 +783,6 @@ class TextProject(Project):
             "stream": stream,
             "project_name": self.project_name,
             "provider": provider,
-            "api_key": api_key,
             "session_id": session_id,
         }
         if max_tokens is not None:
@@ -805,7 +802,6 @@ class TextProject(Project):
         input: Union[str, List[str]],
         model: str,
         provider: str,
-        api_key : Optional[str] = None,
         session_id : Optional[UUID] = None,
     ) -> dict:  
         """Create embeddings using an OpenAI-compliant embeddings interface.
@@ -813,7 +809,6 @@ class TextProject(Project):
         :param input: Input text or list of text strings to generate embeddings for
         :param model: Name of the model to use for generating embeddings
         :param provider: Model provider (e.g., "OpenAI", "Anthropic")
-        :param api_key: API key for the selected provider, if required
         :param session_id: Session ID associated with this embeddings request, if provided
         :return: a dictionary containing the embeddings response
         """
@@ -822,7 +817,6 @@ class TextProject(Project):
             "input": input,
             "project_name": self.project_name,
             "provider": provider,
-            "api_key": api_key,
             "session_id": session_id,
         }
 
@@ -834,7 +828,6 @@ class TextProject(Project):
         model: str,
         prompt: str,
         provider: str,
-        api_key: Optional[str] = None,
         session_id: Optional[UUID] = None,
         max_tokens: Optional[int] = None,
         max_completion_tokens: Optional[int] = None,
@@ -845,7 +838,6 @@ class TextProject(Project):
         :param model: Name of the model to use for generating the completion
         :param prompt: Input prompt to be provided to the model
         :param provider: Model provider (e.g., "OpenAI", "Anthropic")
-        :param api_key: API key for the selected provider, if required
         :param session_id: Session ID associated with this completion request, if provided
         :param max_tokens: Maximum number of tokens to generate
         :param stream: Whether to stream the response
@@ -858,7 +850,6 @@ class TextProject(Project):
             "stream": stream,
             "project_name": self.project_name,
             "provider": provider,
-            "api_key": api_key,
             "session_id": session_id,
         }
         if max_tokens is not None:
@@ -877,7 +868,6 @@ class TextProject(Project):
         model: str,
         prompt: str,
         provider: str,
-        api_key: Optional[str] = None,
         session_id : Optional[UUID] = None,
     ) -> dict:
         """Generate images using an OpenAI-compliant image generation interface.
@@ -885,7 +875,6 @@ class TextProject(Project):
         :param model: Name of the model to use for image generation
         :param prompt: Text prompt describing the image to generate
         :param provider: Model provider (e.g., "OpenAI", "Anthropic")
-        :param api_key: API key for the selected provider, if required
         :param session_id: Session ID associated with this image generation request, if provided
         :return: a dictionary containing the image generation response
         """
@@ -895,7 +884,6 @@ class TextProject(Project):
             "prompt": prompt,
             "project_name": self.project_name,
             "provider": provider,
-            "api_key": api_key,
             "session_id": session_id,
         }
 
