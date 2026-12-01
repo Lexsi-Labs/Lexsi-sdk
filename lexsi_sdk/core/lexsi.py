@@ -230,44 +230,6 @@ class LEXSI(BaseModel):
         else:
             return {"CPU serverless": cpu_gpu_dict["cpu_servers"], "GPU serverless": cpu_gpu_dict["gpu_servers"]}
 
-    def case_profile(
-        self,
-        token: str,
-        client_id: str,
-        unique_identifier: Optional[str] = None,
-        project_name: str = None,
-        tag: str = None,
-        xai: Optional[List[str]] = None,
-        refresh: Optional[bool] = None,
-    ):
-        """Fetch case profile details for a given identifier and tag.
-        Encapsulates a small unit of SDK logic and returns the computed result."""
-        headers = {"x-api-token": token}
-        payload = {
-            "client_id": client_id,
-            "project_name": project_name,
-            "unique_identifier": unique_identifier,
-            "tag": tag,
-            "xai": xai,
-            "refresh": refresh,
-        }
-        # res = requests.post(
-        #     self.env.get_base_url() + "/" + GET_CASE_PROFILE_URI,
-        #     headers=headers,
-        #     json=payload
-        # ).json()
-
-        with httpx.Client(http2=True, timeout=None) as client:
-            res = client.post(
-                self.env.get_base_url() + "/" + GET_CASE_PROFILE_URI,
-                headers=headers,
-                json=payload,
-            )
-            res.raise_for_status()
-            res = res.json()
-
-        return res["details"]
-
     def guardrails_library(self) -> pd.DataFrame:
         """List all guardrails for an organization."""
         response = self.api_client.get(GUARDRAILS_LIB)
