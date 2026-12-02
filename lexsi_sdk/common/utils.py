@@ -21,16 +21,25 @@ def parse_float(s):
 
 
 def parse_datetime(s, format="%Y-%m-%d %H:%M:%S"):
-    """Parse datetime from string, return None if not possible
+    """Parse datetime from string, return None if not possible.
 
-    :param s: string to parse
-    :param format: format string for datetime parsing
-    :return: datetime or None
+    Expression values may be date-only or ISO strings, so try the requested
+    format first and then the common date/datetime formats used by datasets.
     """
-    try:
-        return datetime.strptime(s, format)
-    except ValueError:
+    if not isinstance(s, str):
         return None
+    for candidate in (
+        format,
+        "%Y-%m-%d",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%d %H:%M:%S.%f",
+        "%Y/%m/%d",
+    ):
+        try:
+            return datetime.strptime(s, candidate)
+        except ValueError:
+            continue
+    return None
 
 
 def pretty_date(date: str) -> str:

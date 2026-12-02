@@ -1047,7 +1047,11 @@ def build_expression(expression_string, features):
     configuration = []
     string_to_be_parsed = expression_string
 
-    matches = re.findall(r"(\w+)\s*(notcontains|contains|notin|in|==|!==|<=|>=|<|>)\s*(\w+)", expression_string)
+    value_pattern = (
+        r"(\"[^\"]*\"|'[^']*'|\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2})?"
+        r"|-?\d+(?:\.\d+)?|\w+)"
+    )
+    matches = re.findall(r"(\w+)\s*(notcontains|contains|notin|in|==|!==|<=|>=|<|>)\s*" + value_pattern, expression_string)
     total_opening_parentheses = re.findall(r"\(", expression_string)
     total_closing_parentheses = re.findall(r"\)", expression_string)
 
@@ -1056,6 +1060,7 @@ def build_expression(expression_string, features):
 
     for i, match in enumerate(matches):
         column, expression, value = match
+        value = value.strip('"\'')
         if expression not in condition_operators.keys():
             raise Exception(f"Not a valid condition operator in {match}")
 

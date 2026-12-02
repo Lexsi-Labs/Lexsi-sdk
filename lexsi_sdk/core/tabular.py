@@ -995,7 +995,6 @@ class TabularProject(Project):
                 res = self.api_client.post(
                     f"{UPLOAD_FILE_DATA_CONNECTORS}?project_name={self.project_name}&link_service_name={data_connector_name}&data_type=model&bucket_name={bucket_name}&file_path={file_path}&tag={model_data_tags_str}"
                 )
-            print(res)
             if not res["success"]:
                 raise Exception(res.get("details"))
             uploaded_path = extract_uploaded_path(res)
@@ -2385,11 +2384,12 @@ class TabularProject(Project):
         )
         file_names = []
         for file in files.get("details"):
-            file_names.append(file.get("filepath").split("/")[-1])
+            if file.get("type") == "data":
+                file_names.append(file.get("filepath").split("/")[-1])
 
         if file_name and file_name not in file_names:
             raise Exception(
-                f"{file_name} file name is not valid, select valid tag from :\n{', '.join(file_names)}"
+                f"{file_name} file name is not valid, select valid file name from :\n{', '.join(file_names)}"
             )
         filepath = None
         for file in files["details"]:
@@ -4243,14 +4243,14 @@ class TabularProject(Project):
 
         return SyntheticPrompt(**curr_prompt, api_client=self.api_client, project=self)
 
-    def evals_tabular(self, model_name: str, tag: Optional[str] = None) -> pd.DataFrame:
+    def evals_tabular(self, model_name: str) -> pd.DataFrame:
         """get evals for ml tabular model
 
         :param model_name: model name
         :param tag: data tag
         :return: evals
         """
-        url = f"{TABULAR_ML}?model_name={model_name}&project_name={self.project_name}&tag={tag}"
+        url = f"{TABULAR_ML}?model_name={model_name}&project_name={self.project_name}"
         res = self.api_client.post(url)
         if not res["success"]:
             raise Exception(res["message"])
