@@ -737,7 +737,7 @@ class DistillationConfig(TypedDict):
     n_folds: Optional[int] = None
     adaptive_temperature: Optional[bool] = None
     confidence_weighting: Optional[bool] = None
-    student_params: Optional[dict] = None
+    # student_params: Optional[dict] = None
 
 class  LeaderboardConfig(TypedDict):
     """

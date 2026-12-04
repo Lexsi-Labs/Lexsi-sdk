@@ -1292,7 +1292,7 @@ class TextProject(Project):
         res = self.api_client.post(PRUNING_MODEL_URI, payload)
         
         if not res["success"]:
-            raise Exception(res.get("details", "Model Fine-tuning Failed"))
+            raise Exception(res.get("details", "Model Pruning Failed"))
         
         poll_events(self.api_client, self.project_name, res["event_id"])
         
@@ -1754,17 +1754,6 @@ class TextProject(Project):
                 })
 
         return pd.DataFrame(rows, columns=["page", "total_page", "config_name", "type", "config"])
-
-    def stop_eval_run(self, run_id: str) -> dict:
-        """Stop evaluation run.
-
-        :param run_id: The unique identifier of the run to stop.
-        :return: dict with confirmation of the stop action.
-        """
-        res = self.api_client.post(STOP_EVENT_URI, payload={"event_id": run_id})
-        if not res["success"]:
-            raise Exception(res.get("details", "Failed to stop the training job"))
-        return res.get("details")
 
     def validate_eval_config(
         self,

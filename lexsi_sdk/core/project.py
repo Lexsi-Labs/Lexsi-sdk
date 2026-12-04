@@ -1042,75 +1042,106 @@ def build_expression(expression_string, features):
     }
     logical_operators = {"and": "_AND", "or": "_OR"}
 
-    metadata_expression = []
-    configuration = []
-    string_to_be_parsed = expression_string
+    token_pattern = re.compile(
+        r"\s*("
+        r"\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?"
+        r"|\"[^\"]*\"|'[^']*'"
+        r"|notcontains\b|contains\b|notin\b|in\b"
+        r"|\band\b|\bor\b"
+        r"|[A-Za-z_][A-Za-z0-9_.]*"
+        r"|-?\d+(?:\.\d+)?"
+        r"|!==|!=|==|<=|>=|<|>"
+        r"|[()]"
+        r")\s*"
+    )
+    tokens = []
+    pos = 0
+    while pos < len(expression_string):
+        match = token_pattern.match(expression_string, pos)
+        if not match:
+            if expression_string[pos].isspace():
+                pos += 1
+                continue
+            raise Exception(f"Invalid character in expression: {expression_string[pos]}")
+        tokens.append(match.group(1))
+        pos = match.end()
 
-    matches = re.findall(r"(\w+)\s*(notcontains|contains|notin|in|==|!==|<=|>=|<|>)\s*(\w+)", expression_string)
-    total_opening_parentheses = re.findall(r"\(", expression_string)
-    total_closing_parentheses = re.findall(r"\)", expression_string)
+    index = 0
 
-    if len(total_opening_parentheses) != len(total_closing_parentheses):
-        raise Exception("Invalid expression, check parentheses")
+    def parse_group(stop_at_closing):
+        nonlocal index
+        config, meta = [], []
+        expect_condition = True
+        while index < len(tokens):
+            token = tokens[index]
+            if token == ")":
+                if not stop_at_closing:
+                    raise Exception("Invalid expression, check parentheses")
+                if expect_condition:
+                    raise Exception("Invalid expression, empty condition group")
+                index += 1
+                return config, meta
 
-    for i, match in enumerate(matches):
-        column, expression, value = match
-        if expression not in condition_operators.keys():
-            raise Exception(f"Not a valid condition operator in {match}")
+            if expect_condition:
+                if token == "(":
+                    index += 1
+                    inner_config, inner_meta = parse_group(True)
+                    config.append(inner_config)
+                    meta.append("(")
+                    meta.extend(inner_meta)
+                    meta.append(")")
+                    expect_condition = False
+                    continue
 
-        opening_parentheses = re.findall(r"\(", string_to_be_parsed.split(column, 1)[0])
-        if opening_parentheses:
-            metadata_expression.extend(opening_parentheses)
-            configuration.extend(opening_parentheses)
-
-        metadata_expression.append(
-            {
-                "column": column,
-                "value": value,
-                "type": "feature_to" if value in features else "raw_feature",
-                "expression": expression,
-            }
-        )
-        configuration.append(
-            {
-                "column": column,
-                "value": value,
-                "type": "feature_to" if value in features else "raw_feature",
-                "expression": condition_operators[expression],
-            }
-        )
-
-        string_to_be_parsed = string_to_be_parsed.split(value, 1)[1]
-        between_conditions_split = string_to_be_parsed.split(
-            matches[i + 1][0] if i < len(matches) - 1 else None, 1
-        )
-        closing_parentheses = re.findall(
-            r"\)",
-            between_conditions_split[0] if len(between_conditions_split) > 0 else "",
-        )
-        if closing_parentheses:
-            metadata_expression.extend(closing_parentheses)
-            configuration.extend(closing_parentheses)
-
-        if i < len(matches) - 1:
-            between_conditions = between_conditions_split[0].strip()
-            between_conditions = between_conditions.replace(")", "").replace("(", "")
-            logical_operator = re.search(r"and|or", between_conditions)
-            if not logical_operator:
-                raise Exception(f"{between_conditions} is not valid logical operator")
-            log_operator = logical_operator.group()
-            log_operator_split = list(
-                filter(
-                    lambda op: op != "" and op != " ",
-                    between_conditions.split(log_operator, 1),
+                column = token
+                index += 1
+                if index >= len(tokens):
+                    raise Exception(f"Missing operator for {column}")
+                operator = tokens[index]
+                index += 1
+                if operator not in condition_operators:
+                    raise Exception(f"Not a valid condition operator in {column} {operator}")
+                if index >= len(tokens):
+                    raise Exception(f"Missing value for {column} {operator}")
+                value = tokens[index].strip("\"'")
+                index += 1
+                value_type = "feature_to" if value in features else "raw_feature"
+                config.append(
+                    {
+                        "column": column,
+                        "value": value,
+                        "type": value_type,
+                        "expression": condition_operators[operator],
+                    }
                 )
-            )
-            if len(log_operator_split) > 0:
-                raise Exception(f"{between_conditions} is not valid logical operator")
-            metadata_expression.append(log_operator)
-            configuration.append(logical_operators[log_operator])
+                meta.append(
+                    {
+                        "column": column,
+                        "value": value,
+                        "type": value_type,
+                        "expression": operator,
+                    }
+                )
+                expect_condition = False
+                continue
 
-    return configuration, metadata_expression
+            if token in logical_operators:
+                config.append(logical_operators[token])
+                meta.append(token)
+                expect_condition = True
+                index += 1
+                continue
+            raise Exception(f"{token} is not valid logical operator")
+
+        if stop_at_closing:
+            raise Exception("Invalid expression, check parentheses")
+        if expect_condition:
+            raise Exception("Invalid expression, incomplete condition")
+        return config, meta
+
+    if not tokens:
+        raise Exception("Invalid expression, empty expression")
+    return parse_group(False)
 
 
 def validate_configuration(
@@ -1126,8 +1157,14 @@ def validate_configuration(
     :param observations: If True, validate observation column-vs-column comparisons.
     :raises Exception: If the configuration is invalid."""
     for expression in configuration:
+        if isinstance(expression, list):
+            # Parenthesised groups are nested configuration lists.
+            validate_configuration(
+                expression, params, project_name, api_client, observations
+            )
+            continue
         if isinstance(expression, str):
-            if expression not in ["(", ")", *params.get("logical_operators")]:
+            if expression not in params.get("logical_operators", []):
                 raise Exception(f"{expression} not a valid logical operator")
         if isinstance(expression, dict):
             # validate column name

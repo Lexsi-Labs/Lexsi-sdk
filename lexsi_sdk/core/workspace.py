@@ -115,7 +115,7 @@ class Workspace(BaseModel):
             "modify_req": {
                 "update_user_workspace": {
                     "email": email,
-                    "role": role,
+                    "role": role.value if isinstance(role, UserRole) else role,
                 }
             },
         }

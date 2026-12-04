@@ -930,6 +930,7 @@ class TabularProject(Project):
         xai_method: Optional[list] = ["shap"],
         bucket_name: Optional[str] = None,
         file_path: Optional[str] = None,
+        feature_list: Optional[list] = None,
     ):
         """Uploads a custom trained model to Lexsi.ai for inference and evaluation.
 
@@ -944,6 +945,7 @@ class TabularProject(Project):
         :param xai_method: explainability method to be used while uploading model ["shap", "lime"] (optional)
         :param bucket_name: if data connector has buckets # Example: s3/gcs buckets
         :param file_path: filepath from the bucket for the data to read
+        :param feature_list: list of features in sequence which are to be passed in the model (optional)
         """
 
         def get_connector() -> str | pd.DataFrame:
@@ -993,7 +995,6 @@ class TabularProject(Project):
                 res = self.api_client.post(
                     f"{UPLOAD_FILE_DATA_CONNECTORS}?project_name={self.project_name}&link_service_name={data_connector_name}&data_type=model&bucket_name={bucket_name}&file_path={file_path}&tag={model_data_tags_str}"
                 )
-            print(res)
             if not res["success"]:
                 raise Exception(res.get("details"))
             uploaded_path = extract_uploaded_path(res)
@@ -1042,6 +1043,7 @@ class TabularProject(Project):
             "model_data_tags": model_train,
             "model_test_tags": model_test,
             "explainability_method": xai_method,
+            "feature_list": feature_list,
         }
 
         if pod:
@@ -2382,11 +2384,12 @@ class TabularProject(Project):
         )
         file_names = []
         for file in files.get("details"):
-            file_names.append(file.get("filepath").split("/")[-1])
+            if file.get("type") == "data":
+                file_names.append(file.get("filepath").split("/")[-1])
 
         if file_name and file_name not in file_names:
             raise Exception(
-                f"{file_name} file name is not valid, select valid tag from :\n{file_names.join(',')}"
+                f"{file_name} file name is not valid, select valid file name from :\n{', '.join(file_names)}"
             )
         filepath = None
         for file in files["details"]:
@@ -2774,7 +2777,8 @@ class TabularProject(Project):
         unique_identifier = data_conf.get("unique_identifier") or project_config["unique_identifier"]
         true_label = data_conf.get("true_label") or project_config["true_label"]
         pred_label = data_conf.get("pred_label") or project_config.get("pred_label")
-
+        support_set_mechanism = data_conf.get("support_set_mechanism") or project_config.get("metadata", {}).get("support_set_mechanism")
+        max_support_rows = data_conf.get("max_support_rows") or project_config.get("metadata", {}).get("max_support_rows")
         payload = {
             "project_name": self.project_name,
             "unique_identifier": unique_identifier,
@@ -2800,7 +2804,9 @@ class TabularProject(Project):
             ),
             "lime_explainability_iterations": data_conf.get(
                 "lime_explainability_iterations"
-            )
+            ),
+            "support_set_mechanism": support_set_mechanism,
+            "max_support_rows": max_support_rows
         }
 
         if project_config.get("project_type"):
@@ -3280,6 +3286,10 @@ class TabularProject(Project):
         observation_params = self.api_client.get(
             f"{GET_OBSERVATION_PARAMS_URI}?project_name={self.project_name}"
         )
+        if not observation_params.get("success", False):
+            raise Exception(
+                observation_params.get("details", "Unable to fetch observation parameters")
+            )
 
         Validate.string("expression", expression)
 
@@ -3493,7 +3503,14 @@ class TabularProject(Project):
             }
         )
 
-        policy_df["updated_keys"].replace(float("nan"), None, inplace=True)
+        if "updated_keys" not in policy_df.columns:
+            policy_df["updated_keys"] = None
+        policy_df["updated_keys"] = policy_df["updated_keys"].apply(
+            lambda data: data if isinstance(data, dict) else None
+        )
+
+        if "metadata" not in policy_df.columns:
+            policy_df["metadata"] = None
 
         policy_df["updated_statement"] = policy_df["updated_keys"].apply(
             lambda data: data.get("statement") if data else None
@@ -3504,12 +3521,18 @@ class TabularProject(Project):
         )
 
         policy_df["old_expression"] = policy_df["metadata"].apply(
-            lambda metadata: generate_expression(metadata["expression"])
+            lambda metadata: generate_expression(
+                metadata.get("expression") if isinstance(metadata, dict) else None
+            )
         )
 
         policy_df["updated_expression"] = policy_df["updated_keys"].apply(
             lambda data: (
-                generate_expression(data.get("metadata", {}).get("expression"))
+                generate_expression(
+                    (data.get("metadata") or {}).get("expression")
+                    if isinstance(data.get("metadata"), dict)
+                    else None
+                )
                 if data
                 else None
             )
@@ -3597,8 +3620,14 @@ class TabularProject(Project):
         policy_params = self.api_client.get(
             f"{GET_POLICY_PARAMS_URI}?project_name={self.project_name}"
         )
+        if not policy_params.get("success", False):
+            raise Exception(policy_params.get("details", "Unable to fetch policy parameters"))
 
         configuration, expression = build_expression(expression, policy_params["details"]["features"])
+        if not configuration or not expression:
+            raise Exception("Expression is empty or invalid")
+        if not statement or not str(statement).strip():
+            raise Exception("Statement cannot be empty")
 
         validate_configuration(
             configuration, policy_params["details"], self.project_name, self.api_client
@@ -3759,8 +3788,8 @@ class TabularProject(Project):
         self,
         model_name: str,
         pod: str,
-        data_config: Optional[SyntheticDataConfig] = {},
-        hyper_params: Optional[SyntheticModelHyperParams] = {},
+        data_config: Optional[SyntheticDataConfig] = None,
+        hyper_params: Optional[SyntheticModelHyperParams] = None,
     ) -> str:
         """Train synthetic model
 
@@ -3772,7 +3801,7 @@ class TabularProject(Project):
                 "feature_include": List[str]
                 "drop_duplicate_uid": bool
             },
-            defaults to {}
+            defaults to None (the project's data config is used)
         :param hyper_params: hyper parameters for the model. check param type and value range below,
             For GPT2 (Generative Pretrained Transformer) model - Works well on high dimensional tabular data,
             {
@@ -3790,12 +3819,14 @@ class TabularProject(Project):
                 "epochs": int, [1, 150] defaults to 100
                 "test_ratio": float [0, 1] defaults to 0.2
             }
-            defaults to {}
+            defaults to None (the model's standard defaults are used)
         :param pod: type of pod to run training
             for all available GPU pods check lexsi.available_pod_servers(type="GPU")
 
         :return: response
         """
+        data_config = dict(data_config or {})
+        supplied_hyper_params = dict(hyper_params or {})
 
         project_config = self.config()
 
@@ -3850,8 +3881,10 @@ class TabularProject(Project):
             "drop_duplicate_uid", project_config["drop_duplicate_uid"]
         )
 
-        SYNTHETIC_MODELS_DEFAULT_HYPER_PARAMS[model_name].update(hyper_params)
-        hyper_params = SYNTHETIC_MODELS_DEFAULT_HYPER_PARAMS[model_name]
+        hyper_params = {
+            **SYNTHETIC_MODELS_DEFAULT_HYPER_PARAMS.get(model_name, {}),
+            **supplied_hyper_params,
+        }
 
         # validate model hyper parameters
         for key, value in hyper_params.items():
@@ -4210,14 +4243,14 @@ class TabularProject(Project):
 
         return SyntheticPrompt(**curr_prompt, api_client=self.api_client, project=self)
 
-    def evals_tabular(self, model_name: str, tag: Optional[str] = None) -> pd.DataFrame:
+    def evals_tabular(self, model_name: str) -> pd.DataFrame:
         """get evals for ml tabular model
 
         :param model_name: model name
         :param tag: data tag
         :return: evals
         """
-        url = f"{TABULAR_ML}?model_name={model_name}&project_name={self.project_name}&tag={tag}"
+        url = f"{TABULAR_ML}?model_name={model_name}&project_name={self.project_name}"
         res = self.api_client.post(url)
         if not res["success"]:
             raise Exception(res["message"])
