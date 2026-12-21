@@ -936,7 +936,11 @@ class ImageProject(Project):
         auth_token = self.api_client.get_auth_token()
         query_params = f"?project_name={self.project_name}&type={type}&dashboard_id={dashboard_id}&access_token={auth_token}"
 
-        return res
+        return Dashboard(
+            config=res.get("config"),
+            raw_data=res.get("details"),
+            query_params=query_params,
+        )
 
     def get_dashboard(self, type: str, dashboard_id: str) -> Dashboard:
         """Get dashboard generated dashboard with id
