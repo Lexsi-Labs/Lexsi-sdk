@@ -1541,6 +1541,7 @@ class TextProject(Project):
             project_name=self.project_name,
             event_id=res.get("details", {}).get("event_id"),
         )
+        return res
 
     def run_benchmark(
         self,
@@ -1583,6 +1584,7 @@ class TextProject(Project):
             project_name=self.project_name,
             event_id=res.get("details", {}).get("event_id"),
         )
+        return res
 
     def update_config_settings(
         self,
@@ -1604,6 +1606,7 @@ class TextProject(Project):
         if not res["success"]:
             raise Exception(res.get("details"))
         poll_events(api_client=self.api_client, project_name=self.project_name, event_id=res.get("details", {}).get("event_id"))
+        return res
 
     def rerun_config(self, config_name: str, pod: str, run_type: Optional[str] = None) -> dict:
         """Rerun all saved runs and poll the last submitted event; the API detects the type."""
@@ -1626,6 +1629,7 @@ class TextProject(Project):
             event_id = (runs[-1].get("details") or {}).get("event_id")
             if event_id:
                 poll_events(api_client=self.api_client, project_name=self.project_name, event_id=event_id)
+        return res
 
     def rejudge_config(
         self,
@@ -1690,6 +1694,7 @@ class TextProject(Project):
             project_name=self.project_name,
             event_id=res.get("details", {}).get("event_id"),
         )
+        return res
 
     def add_model_to_config(self, config_name: str, model_name: Union[str, List[str]], pod: str) -> dict:
         """'+ Add model' — run a new model on the latest run for a config_name.
@@ -1718,6 +1723,7 @@ class TextProject(Project):
             project_name=self.project_name,
             event_id=res.get("details", {}).get("event_id"),
         )
+        return res
 
     def list_evals(self, page: Optional[int] = 1) -> pd.DataFrame:
         """List all saved eval configurations for this project.
