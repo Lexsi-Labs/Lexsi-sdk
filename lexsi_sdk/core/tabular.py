@@ -2353,7 +2353,7 @@ class TabularProject(Project):
 
     def model_inference(
         self,
-        pod: str,
+        compute: str,
         region: Optional[str] = None,
         tag: Optional[str] = None,
         file_name: Optional[str] = None,
@@ -2364,7 +2364,7 @@ class TabularProject(Project):
         :param tag: data tag for running inference
         :param file_name: data file name for running inference
         :param model_name: name of the model, defaults to active model for the project
-        :param pod: type of pod resource to use for inference
+        :param compute: type of compute resource to use for inference
         :return: model inference dataframe
         :rtype: pd.DataFrame
         """
@@ -2415,7 +2415,7 @@ class TabularProject(Project):
             "project_name": self.project_name,
             "model_name": model,
             "tags": tag,
-            "instance_type": pod,
+            "instance_type": compute,
         }
         if filepath:
             run_model_payload["filepath"] = filepath
