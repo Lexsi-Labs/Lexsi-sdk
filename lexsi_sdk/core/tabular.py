@@ -2517,7 +2517,8 @@ class TabularProject(Project):
         :type model_type: str
 
         :param compute_type: Compute instance used for training (CPU/GPU).
-            This is used by the computation layer to select the appropriate runtime environment we have CPU/GPU runtime with small medium large with 2x 3x nomeclature with GPU T4 and A10G .
+            for cpu use small, medium, large nomenclature with 2x 3x nomenclature.
+            for gpu use  Dedicated GPU node. Example: g4dn.xlarge, g5.xlarge
             Example values: ``"small"``, ``"medium"``,``"large"``, ``"2xsmall"``, ``"g4dn.xlarge"``, ``"g5.xlarge"``
         :type compute_type: str | None
 
