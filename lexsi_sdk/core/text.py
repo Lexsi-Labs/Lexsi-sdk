@@ -1425,6 +1425,7 @@ class TextProject(Project):
         custom_scorer_name: Optional[Union[str, List[str]]] = None,
         scorer_files: Optional[Dict[str, str]] = None,
         force_new_run: bool = False,
+        red_team: Optional[dict] = None,
     ) -> dict:
         """Start an evaluation run. Waits and returns run_id, event_id, status, and existing_run.
 
@@ -1451,12 +1452,17 @@ class TextProject(Project):
         :param scorer_files: Alternative map of scorer names to local Python paths.
         :param force_new_run: Skip fingerprint dedup and guarantee a fresh run_id,
             even when config, samples and scorers are identical to a previous run.
+        :param red_team: Also red team the model: a ``red_team`` block (cases, methods, judge, budget). It is checked
+            first, so a bad block starts nothing. With no samples or tag the call starts the red-team run only; its
+            run id and part event ids come back under ``details.red_team`` and are waited for here.
         :return: dict with run_id, event_id, status, and existing_run
         """
         if not isinstance(config.get("config_name"), str) or not config["config_name"].strip():
             raise ValueError("config_name is required")
         from pathlib import Path
         payload = {**config, "compute": {"pod": pod}, "project_name": self.project_name}
+        if red_team is not None:
+            payload["red_team"] = red_team
         if force_new_run:
             run_config = dict(payload.get("run_config") or {})
             run_config["force"] = True
@@ -1536,11 +1542,16 @@ class TextProject(Project):
             raise Exception(res.get("details"))
         if res.get("details", {}).get("existing_run", False):
             return res
-        poll_events(
-            api_client=self.api_client,
-            project_name=self.project_name,
-            event_id=res.get("details", {}).get("event_id"),
-        )
+        if res.get("details", {}).get("event_id"):
+            poll_events(
+                api_client=self.api_client,
+                project_name=self.project_name,
+                event_id=res.get("details", {}).get("event_id"),
+            )
+        if red_team is not None:
+            for part in ((res.get("details") or {}).get("red_team") or {}).get("parts") or []:
+                if part.get("event_id"):
+                    poll_events(api_client=self.api_client, project_name=self.project_name, event_id=part["event_id"])
 
     def run_benchmark(
         self,
@@ -1639,6 +1650,7 @@ class TextProject(Project):
         adapter: Optional[str] = None,
         adapter_params: Optional[dict] = None,
         run_config: Optional[dict] = None,
+        red_team: Optional[dict] = None,
     ) -> dict:
         """Re-run an eval with different scorers and/or a different model.
 
@@ -1657,6 +1669,7 @@ class TextProject(Project):
         :param execution_mode: Override execution_mode ("precomputed" | "generate").
         :param adapter: Override adapter name.
         :param workspace_name: Optional workspace scope for the source run.
+        :param red_team: Also re-score a red-team run: ``{"run_id": ..., "judge": {...}}``.
         :return: dict with run_id from the new evaluation.
         """
         payload: Dict[str, Any] = {
@@ -1664,6 +1677,8 @@ class TextProject(Project):
             "config_name": config_name,
             "scorers": scorers,
         }
+        if red_team is not None:
+            payload["red_team"] = red_team
         if model_name is not None:
             payload["model_name"] = model_name
         if pod:
@@ -1685,13 +1700,18 @@ class TextProject(Project):
             raise Exception(res.get("details"))
         if res.get("details", {}).get("existing_run", False):
             return res
-        poll_events(
-            api_client=self.api_client,
-            project_name=self.project_name,
-            event_id=res.get("details", {}).get("event_id"),
-        )
+        if res.get("details", {}).get("event_id"):
+            poll_events(
+                api_client=self.api_client,
+                project_name=self.project_name,
+                event_id=res.get("details", {}).get("event_id"),
+            )
+        if red_team is not None:
+            for part in ((res.get("details") or {}).get("red_team") or {}).get("parts") or []:
+                if part.get("event_id"):
+                    poll_events(api_client=self.api_client, project_name=self.project_name, event_id=part["event_id"])
 
-    def add_model_to_config(self, config_name: str, model_name: Union[str, List[str]], pod: str) -> dict:
+    def add_model_to_config(self, config_name: str, model_name: Union[str, List[str]], pod: str, tag: str) -> dict:
         """'+ Add model' — run a new model on the latest run for a config_name.
 
         Calls ``POST /evals/add-model``. Fetches the source run's samples and
@@ -1707,6 +1727,7 @@ class TextProject(Project):
             "config_name": config_name,
             "model_name": model_name,
             "pod": pod,
+            "tag": tag
         }
         res = self.api_client.post(EVALS_ADD_MODEL_URI, payload=payload)
         if not res["success"]:
@@ -1765,7 +1786,8 @@ class TextProject(Project):
         actual_output_column: Optional[str] = None,
         choices_column: Optional[str] = None,
         retrieval_context_column: Optional[str] = None,
-        task_column: Optional[str] = None
+        task_column: Optional[str] = None,
+        red_team: Optional[dict] = None,
     ) -> dict:
         """Validate an evaluation configuration without running it.
 
@@ -1778,9 +1800,12 @@ class TextProject(Project):
         :param choices_column: Optional choices column name from the dataset
         :param retrieval_context_column: Optional retrieval context column name from the dataset
         :param task_column: Optional task column name from the dataset
+        :param red_team: Optional ``red_team`` block to check too (cases, methods, judge, budget); no model is called
         :return: validation results including warnings
         """
         payload = {**config, "project_name": self.project_name, "samples": samples}
+        if red_team is not None:
+            payload["red_team"] = red_team
         if tag:
             payload["tag"] = tag
         if input_column:
