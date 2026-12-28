@@ -2353,7 +2353,7 @@ class TabularProject(Project):
 
     def model_inference(
         self,
-        compute: str,
+        compute_type: str,
         region: Optional[str] = None,
         tag: Optional[str] = None,
         file_name: Optional[str] = None,
@@ -2364,7 +2364,7 @@ class TabularProject(Project):
         :param tag: data tag for running inference
         :param file_name: data file name for running inference
         :param model_name: name of the model, defaults to active model for the project
-        :param compute: type of compute resource to use for inference
+        :param compute_type: type of compute resource to use for inference
         :return: model inference dataframe
         :rtype: pd.DataFrame
         """
@@ -2415,7 +2415,7 @@ class TabularProject(Project):
             "project_name": self.project_name,
             "model_name": model,
             "tags": tag,
-            "instance_type": compute,
+            "instance_type": compute_type,
         }
         if filepath:
             run_model_payload["filepath"] = filepath
@@ -2517,8 +2517,9 @@ class TabularProject(Project):
         :type model_type: str
 
         :param compute_type: Compute instance used for training (CPU/GPU).
-            This is used by the computation layer to select the appropriate runtime environment we have CPU/GPU runtime with small medium large with 2x 3x nomeclature with GPU T4 and A10G .
-            Example values: ``"small"``, ``"medium"``,``"large"``, ``"2xsmall"``, ``"T4.small"``, ``"A10G.xmedium"``
+            for cpu use small, medium, large nomenclature with 2x 3x nomenclature.
+            for gpu use  Dedicated GPU node. Example: g4dn.xlarge, g5.xlarge
+            Example values: ``"small"``, ``"medium"``,``"large"``, ``"2xsmall"``, ``"g4dn.xlarge"``, ``"g5.xlarge"``
         :type compute_type: str | None
 
         :param data_config: Dataset selection + training-time data behavior such as:
