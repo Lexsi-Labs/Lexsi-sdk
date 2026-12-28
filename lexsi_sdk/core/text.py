@@ -1711,7 +1711,7 @@ class TextProject(Project):
                 if part.get("event_id"):
                     poll_events(api_client=self.api_client, project_name=self.project_name, event_id=part["event_id"])
 
-    def add_model_to_config(self, config_name: str, model_name: Union[str, List[str]], pod: str, tag: str) -> dict:
+    def add_model_to_config(self, config_name: str, model_name: Union[str, List[str]], pod: str, tag: Optional[str] = None) -> dict:
         """'+ Add model' — run a new model on the latest run for a config_name.
 
         Calls ``POST /evals/add-model``. Fetches the source run's samples and
@@ -1720,6 +1720,7 @@ class TextProject(Project):
         :param config_name: Config name to re-run. The latest run under this config is used as source.
         :param model_name: New model name (str) or list of model names.
         :param pod: Compute pod type.
+        :param tag: Optional project data tag the new run scores. Defaults to the source run's tag.
         :return: dict with run_id, event_id, status, and existing_run.
         """
         payload: Dict[str, Any] = {
@@ -1727,8 +1728,9 @@ class TextProject(Project):
             "config_name": config_name,
             "model_name": model_name,
             "pod": pod,
-            "tag": tag
         }
+        if tag:
+            payload["tag"] = tag
         res = self.api_client.post(EVALS_ADD_MODEL_URI, payload=payload)
         if not res["success"]:
             raise Exception(res.get("details"))
