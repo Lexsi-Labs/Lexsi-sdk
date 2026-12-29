@@ -1552,6 +1552,7 @@ class TextProject(Project):
             for part in ((res.get("details") or {}).get("red_team") or {}).get("parts") or []:
                 if part.get("event_id"):
                     poll_events(api_client=self.api_client, project_name=self.project_name, event_id=part["event_id"])
+            return res
 
     def run_benchmark(
         self,
@@ -1650,7 +1651,6 @@ class TextProject(Project):
         adapter: Optional[str] = None,
         adapter_params: Optional[dict] = None,
         run_config: Optional[dict] = None,
-        red_team: Optional[dict] = None,
     ) -> dict:
         """Re-run an eval with different scorers and/or a different model.
 
@@ -1669,7 +1669,6 @@ class TextProject(Project):
         :param execution_mode: Override execution_mode ("precomputed" | "generate").
         :param adapter: Override adapter name.
         :param workspace_name: Optional workspace scope for the source run.
-        :param red_team: Also re-score a red-team run: ``{"run_id": ..., "judge": {...}}``.
         :return: dict with run_id from the new evaluation.
         """
         payload: Dict[str, Any] = {
@@ -1677,8 +1676,6 @@ class TextProject(Project):
             "config_name": config_name,
             "scorers": scorers,
         }
-        if red_team is not None:
-            payload["red_team"] = red_team
         if model_name is not None:
             payload["model_name"] = model_name
         if pod:
@@ -1706,22 +1703,19 @@ class TextProject(Project):
                 project_name=self.project_name,
                 event_id=res.get("details", {}).get("event_id"),
             )
-        if red_team is not None:
-            for part in ((res.get("details") or {}).get("red_team") or {}).get("parts") or []:
-                if part.get("event_id"):
-                    poll_events(api_client=self.api_client, project_name=self.project_name, event_id=part["event_id"])
 
     def add_model_to_config(self, config_name: str, model_name: Union[str, List[str]], pod: str, tag: Optional[str] = None) -> dict:
         """'+ Add model' — run a new model on the latest run for a config_name.
 
         Calls ``POST /evals/add-model``. Fetches the source run's samples and
-        config, then launches a fresh evaluation with the new model.
+        config, then launches a fresh evaluation with the new model. When the config
+        also has a red-team run, the new model is red-teamed too, with that run's settings.
 
         :param config_name: Config name to re-run. The latest run under this config is used as source.
         :param model_name: New model name (str) or list of model names.
         :param pod: Compute pod type.
         :param tag: Optional project data tag the new run scores. Defaults to the source run's tag.
-        :return: dict with run_id, event_id, status, and existing_run.
+        :return: dict with run_id, event_id, status, and existing_run; ``details.red_team`` has the red-team run(s) started.
         """
         payload: Dict[str, Any] = {
             "project_name": self.project_name,
@@ -1736,11 +1730,19 @@ class TextProject(Project):
             raise Exception(res.get("details"))
         if res.get("details", {}).get("existing_run", False):
             return res
-        poll_events(
-            api_client=self.api_client,
-            project_name=self.project_name,
-            event_id=res.get("details", {}).get("event_id"),
-        )
+        if res.get("details", {}).get("event_id"):
+            poll_events(
+                api_client=self.api_client,
+                project_name=self.project_name,
+                event_id=res.get("details", {}).get("event_id"),
+            )
+        started = (res.get("details") or {}).get("red_team") or []
+        for run in [started] if isinstance(started, dict) else started:       # one run, or one per model
+            for part in run.get("parts") or []:
+                if part.get("event_id"):
+                    poll_events(api_client=self.api_client, project_name=self.project_name, event_id=part["event_id"])
+        if started:
+            return res
 
     def list_evals(self, page: Optional[int] = 1) -> pd.DataFrame:
         """List all saved eval configurations for this project.
