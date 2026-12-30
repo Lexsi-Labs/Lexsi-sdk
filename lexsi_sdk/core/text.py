@@ -1728,7 +1728,8 @@ class TextProject(Project):
         :param model_name: New model name (str) or list of model names.
         :param pod: Compute pod type.
         :param tag: Optional project data tag the new run scores. Defaults to the source run's tag.
-        :return: dict with run_id, event_id, status, and existing_run.
+        :return: nothing. It waits for the new run (and the red-team run, when the config has one) to finish, and
+            raises if the red team was refused.
         """
         payload: Dict[str, Any] = {
             "project_name": self.project_name,
@@ -1741,13 +1742,24 @@ class TextProject(Project):
         res = self.api_client.post(EVALS_ADD_MODEL_URI, payload=payload)
         if not res["success"]:
             raise Exception(res.get("details"))
-        if res.get("details", {}).get("existing_run", False):
+        details = res.get("details") or {}
+        if details.get("existing_run", False):
             return res
-        poll_events(
-            api_client=self.api_client,
-            project_name=self.project_name,
-            event_id=res.get("details", {}).get("event_id"),
-        )
+        red = details.get("red_team")
+        red_runs = [] if red is None else (red if isinstance(red, list) else [red])
+        refused = [r.get("details") for r in red_runs if isinstance(r, dict) and r.get("success") is False]
+        if details.get("event_id"):
+            poll_events(
+                api_client=self.api_client,
+                project_name=self.project_name,
+                event_id=details["event_id"],
+            )
+        if refused:
+            raise Exception(f"Red team did not start: {refused}")
+        for run in red_runs:
+            for part in (run or {}).get("parts") or []:
+                if part.get("event_id") and not part.get("error"):
+                    poll_events(api_client=self.api_client, project_name=self.project_name, event_id=part["event_id"])
 
     def list_evals(self, page: Optional[int] = 1) -> pd.DataFrame:
         """List all saved eval configurations for this project.
