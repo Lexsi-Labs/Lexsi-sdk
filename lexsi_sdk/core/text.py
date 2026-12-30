@@ -1549,7 +1549,10 @@ class TextProject(Project):
                 event_id=res.get("details", {}).get("event_id"),
             )
         if red_team is not None:
-            for part in ((res.get("details") or {}).get("red_team") or {}).get("parts") or []:
+            started = (res.get("details") or {}).get("red_team") or {}
+            if started.get("success") is False:
+                raise Exception(f"Red team did not start: {started.get('details')}")
+            for part in started.get("parts") or []:
                 if part.get("event_id"):
                     poll_events(api_client=self.api_client, project_name=self.project_name, event_id=part["event_id"])
 
@@ -1641,7 +1644,7 @@ class TextProject(Project):
     def rejudge_config(
         self,
         config_name: str,
-        scorers: list,
+        scorers: Optional[list] = None,
         model_name: Optional[Union[str, List[str]]] = None,
         pod: Optional[str] = None,
         annotators: Optional[list] = None,
@@ -1650,6 +1653,7 @@ class TextProject(Project):
         adapter: Optional[str] = None,
         adapter_params: Optional[dict] = None,
         run_config: Optional[dict] = None,
+        red_team: Optional[dict] = None,
     ) -> dict:
         """Re-run an eval with different scorers and/or a different model.
 
@@ -1660,21 +1664,27 @@ class TextProject(Project):
         are re-scored in precomputed mode.
 
         :param config_name: Config name to rejudge. The latest run under this config is used as source.
-        :param scorers: New list of scorer names/dicts (required).
+        :param scorers: New list of scorer names/dicts (required unless only ``red_team`` is re-scored).
         :param model_name: Optional new model name (str) or list of model names.
-        :param pod: Compute pod override.
+        :param pod: Compute pod override (required for a red-team-only re-score).
         :param annotators: Optional new annotators list.
         :param extract_with: Optional extract_with value.
         :param execution_mode: Override execution_mode ("precomputed" | "generate").
         :param adapter: Override adapter name.
         :param workspace_name: Optional workspace scope for the source run.
-        :return: dict with run_id from the new evaluation.
+        :param red_team: Also re-score a red-team run with another judge: ``{"judge": {...}}``. The run is the latest
+            red-team run named ``config_name`` (or name it with ``"run_id"``). With no ``scorers`` only the red-team
+            run is re-scored, using the stored replies (the target is not called).
+        :return: dict with run_id from the new evaluation. With ``red_team`` the service response, whose
+            ``details.red_team.run_id`` is the new red-team run (it runs on its own; it is not waited for).
         """
         payload: Dict[str, Any] = {
             "project_name": self.project_name,
             "config_name": config_name,
-            "scorers": scorers,
+            "scorers": scorers or [],
         }
+        if red_team is not None:
+            payload["red_team"] = red_team
         if model_name is not None:
             payload["model_name"] = model_name
         if pod:
@@ -1702,6 +1712,11 @@ class TextProject(Project):
                 project_name=self.project_name,
                 event_id=res.get("details", {}).get("event_id"),
             )
+        if red_team is not None:
+            started = (res.get("details") or {}).get("red_team") or {}
+            if started.get("success") is False:
+                raise Exception(f"Red-team re-score did not start: {started.get('details')}")
+            return res
 
     def add_model_to_config(self, config_name: str, model_name: Union[str, List[str]], pod: str, tag: Optional[str] = None) -> dict:
         """'+ Add model' — run a new model on the latest run for a config_name.
@@ -1782,6 +1797,7 @@ class TextProject(Project):
         retrieval_context_column: Optional[str] = None,
         task_column: Optional[str] = None,
         red_team: Optional[dict] = None,
+        pod: Optional[str] = None,
     ) -> dict:
         """Validate an evaluation configuration without running it.
 
@@ -1795,9 +1811,12 @@ class TextProject(Project):
         :param retrieval_context_column: Optional retrieval context column name from the dataset
         :param task_column: Optional task column name from the dataset
         :param red_team: Optional ``red_team`` block to check too (cases, methods, judge, budget); no model is called
+        :param pod: Compute pod, as for ``run_eval``. A ``red_team`` block needs one (here or in ``config["compute"]``).
         :return: validation results including warnings
         """
         payload = {**config, "project_name": self.project_name, "samples": samples}
+        if pod:
+            payload["compute"] = {**(config.get("compute") or {}), "pod": pod}
         if red_team is not None:
             payload["red_team"] = red_team
         if tag:
@@ -1882,17 +1901,24 @@ class TextProject(Project):
             raise Exception(res.get("details"))
         return res.get("details")
 
-    def get_run(self, run_id: str) -> dict:
+    def get_run(self, run_id: str, include_unsigned: bool = False) -> dict:
         """Get a run; full=True includes raw stats.values for AuditKit reconstruction.
 
         include_predictions=False omits the answer rows. Supply config_name when
         the same run content exists in multiple configurations.
+
+        For a red-team run (``execution_mode == "redteam"``) the result is the red-team detail. A method the
+        faithfulness ledger has not signed, such as the ``direct_request`` baseline, shows ``asr`` and ``ci_*`` as
+        ``"withheld"`` by design; ``string_match_asr`` is still given. Admins and managers can pass
+        ``include_unsigned=True`` to see those numbers, marked ``unsigned``.
         """
         params = {
             "project_name": self.project_name, 
             "include_predictions": True,
             "full": True
         }
+        if include_unsigned:
+            params["include_unsigned"] = True
         res = self.api_client.get(f"{RUNS_URI}/{run_id}?{urlencode(params)}")
         if not res["success"]:
             raise Exception(res.get("details"))
@@ -1939,8 +1965,9 @@ class TextProject(Project):
 
     def run_comparison(
         self,
-        run_ids: list,
+        run_ids: Optional[list] = None,
         metric: Optional[str] = None,
+        red_team: Optional[dict] = None,
     ) -> dict:
         """Compare multiple runs — pairwise or leaderboard.
 
@@ -1952,14 +1979,19 @@ class TextProject(Project):
 
         :param run_ids: List of run_ids to compare (at least 2).
         :param metric: Optional metric name to sort the leaderboard by.
+        :param red_team: Also compare red-team runs: ``{"run_ids": [...], "factor": "method"|"target"|"run",
+            "ref": ..., "pair_on": "case_id"}``. The answer is under ``details["red_team"]``. ``run_ids`` may be
+            left out to compare red-team runs only.
         :return: comparison results or leaderboard.
         """
-        if not run_ids or len(run_ids) < 2:
-            raise ValueError("At least 2 run_ids are required.")
-        payload = {
-            "project_name": self.project_name,
-            "run_ids": run_ids,
-        }
+        if run_ids is not None or red_team is None:
+            if not run_ids or len(run_ids) < 2:
+                raise ValueError("At least 2 run_ids are required.")
+        payload = {"project_name": self.project_name}
+        if run_ids:
+            payload["run_ids"] = run_ids
+        if red_team is not None:
+            payload["red_team"] = red_team
         if metric:
             payload["metric"] = metric
         res = self.api_client.post(COMPARE_URI, payload=payload)
