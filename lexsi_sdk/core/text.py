@@ -1620,7 +1620,8 @@ class TextProject(Project):
         poll_events(api_client=self.api_client, project_name=self.project_name, event_id=res.get("details", {}).get("event_id"))
 
     def rerun_config(self, config_name: str, pod: str, run_type: Optional[str] = None) -> dict:
-        """Rerun all saved runs and poll the last submitted event; the API detects the type."""
+        """Rerun all saved runs and poll the last submitted event; the API detects the type. A config that has a
+        red-team run is red-teamed again too, and that run is waited for."""
         if not isinstance(pod, str) or not pod.strip() or pod.strip().lower() == "local":
             raise ValueError("pod must be a valid compute node; local is not supported")
         if run_type is None:
@@ -1635,11 +1636,18 @@ class TextProject(Project):
         })
         if not res["success"]:
             raise Exception(res.get("details"))
-        runs = (res.get("details") or {}).get("runs", [])
+        details = res.get("details") or {}
+        runs = details.get("runs", [])
         if runs:
             event_id = (runs[-1].get("details") or {}).get("event_id")
             if event_id:
                 poll_events(api_client=self.api_client, project_name=self.project_name, event_id=event_id)
+        red = details.get("red_team")
+        if isinstance(red, dict) and red.get("success") is False:
+            raise Exception(f"Red team did not start: {red.get('details')}")
+        for part in (red or {}).get("parts") or []:
+            if part.get("event_id") and not part.get("error"):
+                poll_events(api_client=self.api_client, project_name=self.project_name, event_id=part["event_id"])
 
     def rejudge_config(
         self,
